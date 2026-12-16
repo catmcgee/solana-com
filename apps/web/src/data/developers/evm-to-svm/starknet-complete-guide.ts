@@ -92,6 +92,171 @@ const ANCHOR_CPI = `let cpi_accounts = TransferChecked {
 let cpi_ctx = CpiContext::new(ctx.accounts.token_program.key(), cpi_accounts);
 token_interface::transfer_checked(cpi_ctx, amount, ctx.accounts.mint.decimals)?;`;
 
+const CAIRO_CONTRACT_TRANSFER = `// The contract holds tokens at its own address and sends them out
+let token = IERC20Dispatcher { contract_address: self.token.read() };
+assert(token.transfer(recipient, amount), 'Transfer failed');`;
+
+const ANCHOR_PDA_SIGNED_CPI = `// Same transfer as above, but the vault PDA is the authority and the program signs for it
+let mint_key = ctx.accounts.mint.key();
+let signer_seeds: &[&[&[u8]]] = &[&[b"vault", mint_key.as_ref(), &[ctx.accounts.vault.bump]]];
+let cpi_accounts = TransferChecked {
+    from: ctx.accounts.vault_tokens.to_account_info(),
+    mint: ctx.accounts.mint.to_account_info(),
+    to: ctx.accounts.recipient_tokens.to_account_info(),
+    authority: ctx.accounts.vault.to_account_info(), // the PDA, not a user
+};
+let cpi_ctx = CpiContext::new_with_signer(
+    ctx.accounts.token_program.key(),
+    cpi_accounts,
+    signer_seeds, // the PDA's seeds stand in for its signature
+);
+token_interface::transfer_checked(cpi_ctx, amount, ctx.accounts.mint.decimals)?;`;
+
+const ANCHOR_PDA_SIGNER_ACCOUNTS = `#[derive(Accounts)]
+pub struct Withdraw<'info> {
+    pub authority: Signer<'info>,
+
+    // The vault sits at the address its seeds derive, and only its authority can withdraw
+    #[account(
+        seeds = [b"vault", mint.key().as_ref()],
+        bump = vault.bump,
+        has_one = authority,
+        has_one = mint,
+    )]
+    pub vault: Account<'info, Vault>,
+
+    pub mint: InterfaceAccount<'info, Mint>,
+
+    // The vault's own token account for this mint
+    #[account(
+        mut,
+        associated_token::mint = mint,
+        associated_token::authority = vault,
+        associated_token::token_program = token_program,
+    )]
+    pub vault_tokens: InterfaceAccount<'info, TokenAccount>,
+
+    // The destination token account and the token program follow
+}`;
+
+const CAIRO_COMPUTED_VIEW = `// A view: self is a read-only snapshot, and clients call it with starknet_call
+fn vested_amount(self: @ContractState) -> u256 {
+    let now = get_block_timestamp();
+    let start = self.start.read();
+    let duration = self.duration.read();
+    let elapsed = if now <= start { 0 } else { core::cmp::min(now - start, duration) };
+    self.total.read() * elapsed.into() / duration.into()
+}`;
+
+const ANCHOR_COMPUTED_VIEW = `// Anchor returns the value as the transaction's return data
+pub fn vested_amount(ctx: Context<VestedAmount>) -> Result<u64> {
+    let schedule = &ctx.accounts.schedule;
+    let now = Clock::get()?.unix_timestamp;
+    let elapsed = now.saturating_sub(schedule.start).clamp(0, schedule.duration);
+    let vested = (schedule.total as u128)
+        .checked_mul(elapsed as u128)
+        .and_then(|x| x.checked_div(schedule.duration as u128))
+        .ok_or(VestingError::MathOverflow)?;
+    Ok(vested as u64)
+}`;
+
+const STARKNET_JS_VIEW_CALL = `// starknet_call runs the view without a transaction or a signature
+const vesting = new Contract({ abi, address: vestingAddress, providerOrAccount: provider });
+const vested = await vesting.call("vested_amount");`;
+
+const KIT_SIMULATE_VIEW = `// Simulation skips signature checks, so compile the message without signing it.
+// Use any funded address as the fee payer. A simulation charges nothing.
+const message = pipe(
+  createTransactionMessage({ version: 0 }),
+  (m) => setTransactionMessageFeePayer(feePayerAddress, m),
+  (m) => setTransactionMessageLifetimeUsingBlockhash(latestBlockhash, m),
+  (m) => appendTransactionMessageInstructions([vestedAmountInstruction], m),
+);
+const { value } = await rpc
+  .simulateTransaction(getBase64EncodedWireTransaction(compileTransaction(message)), {
+    encoding: "base64",
+  })
+  .send();
+if (value.err) {
+  throw new Error("Simulation failed: " + JSON.stringify(value.err));
+}
+const [data] = value.returnData!.data;
+const vested = getU64Decoder().decode(getBase64Encoder().encode(data));`;
+
+const ANCHOR_RENT_PAYER = `#[derive(Accounts)]
+pub struct OpenPosition<'info> {
+    // Pays rent for the accounts this instruction creates. A sponsor can sign here.
+    #[account(mut)]
+    pub payer: Signer<'info>,
+
+    // The position belongs to the user, who signs but pays nothing
+    pub user: Signer<'info>,
+
+    #[account(
+        init,
+        payer = payer,
+        space = 8 + Position::INIT_SPACE,
+        seeds = [b"position", user.key().as_ref()],
+        bump
+    )]
+    pub position: Account<'info, Position>,
+
+    pub system_program: Program<'info, System>,
+}`;
+
+const CAIRO_REWARD_MATH = `const PRECISION: u256 = 1_000_000_000_000_000_000; // 1e18
+
+fn reward_per_token(self: @ContractState) -> u256 {
+    let total = self.total_staked.read();
+    let stored = self.reward_per_token_stored.read();
+    if total == 0 {
+        return stored;
+    }
+    let elapsed: u256 = (get_block_timestamp() - self.last_update.read()).into();
+    stored + elapsed * self.reward_rate.read() * PRECISION / total
+}`;
+
+const RUST_REWARD_MATH = `pub const PRECISION: u128 = 1_000_000_000_000; // 1e12
+
+pub fn reward_per_token(pool: &Pool, now: i64) -> Result<u128> {
+    if pool.total_staked == 0 {
+        return Ok(pool.reward_per_token_stored);
+    }
+    // u64 amounts, u128 intermediates, checked at every step
+    let elapsed = now.saturating_sub(pool.last_update).max(0) as u128;
+    let added = elapsed
+        .checked_mul(pool.reward_rate as u128)
+        .and_then(|x| x.checked_mul(PRECISION))
+        .and_then(|x| x.checked_div(pool.total_staked as u128))
+        .ok_or(PoolError::MathOverflow)?;
+    pool.reward_per_token_stored
+        .checked_add(added)
+        .ok_or_else(|| PoolError::MathOverflow.into())
+}`;
+
+const SNFORGE_EVENTS = `use snforge_std::{EventSpyAssertionsTrait, spy_events};
+
+let mut spy = spy_events();
+vault.deposit(100);
+spy.assert_emitted(@array![
+    (vault.contract_address, Vault::Event::Deposited(Vault::Deposited { user, amount: 100 })),
+]);`;
+
+const LITESVM_EVENTS = `// Replaces spy_events: decode Anchor events from "Program data:" log lines
+fn events<E: AnchorDeserialize + Discriminator>(meta: &TransactionMetadata) -> Vec<E> {
+    meta.logs
+        .iter()
+        .filter_map(|line| line.strip_prefix("Program data: "))
+        .filter_map(|b64| base64::engine::general_purpose::STANDARD.decode(b64).ok())
+        .filter(|bytes| bytes.starts_with(E::DISCRIMINATOR))
+        .map(|bytes| E::deserialize(&mut &bytes[E::DISCRIMINATOR.len()..]).unwrap())
+        .collect()
+}
+
+// In a test
+let deposits: Vec<Deposited> = events(&meta);
+assert_eq!(deposits[0].amount, 100);`;
+
 const STARKNET_DEPLOY = `scarb build
 
 # Declare the class, then deploy an instance of it
@@ -130,7 +295,7 @@ const mintToSenderIx = await client.token.instructions.mintToATA({
 await client.sendTransaction([createMintIx, mintToSenderIx]);`;
 
 const CAIRO_VOTING = `#[starknet::interface]
-trait IVoting<TContractState> {
+pub trait IVoting<TContractState> {
     fn add_candidate(ref self: TContractState, name: felt252);
     fn vote(ref self: TContractState, name: felt252);
     fn votes(self: @TContractState, name: felt252) -> u64;
@@ -388,6 +553,10 @@ export const COMPLETE_GUIDE_SECTIONS: readonly GuideSection[] = [
       { type: "table", key: "map" },
       { type: "prose", key: "sponsored" },
       { type: "code", language: "typescript", code: KIT_SPONSORED },
+      { type: "prose", key: "sponsoredRent" },
+      { type: "code", language: "rust", code: ANCHOR_RENT_PAYER },
+      { type: "prose", key: "relayedIntro" },
+      { type: "table", key: "relayed" },
       { type: "callout", key: "keys", tone: "warning" },
     ],
   },
@@ -457,6 +626,34 @@ export const COMPLETE_GUIDE_SECTIONS: readonly GuideSection[] = [
           { language: "rust", code: ANCHOR_CPI },
         ],
       },
+      { type: "prose", key: "pdaSigner" },
+      {
+        type: "codeCompare",
+        key: "pdaSignerCode",
+        samples: [
+          { language: "cairo", code: CAIRO_CONTRACT_TRANSFER },
+          { language: "rust", code: ANCHOR_PDA_SIGNED_CPI },
+        ],
+      },
+      { type: "prose", key: "pdaSignerAccounts" },
+      { type: "code", language: "rust", code: ANCHOR_PDA_SIGNER_ACCOUNTS },
+      { type: "prose", key: "computedViews" },
+      {
+        type: "codeCompare",
+        key: "computedViewsCode",
+        samples: [
+          { language: "cairo", code: CAIRO_COMPUTED_VIEW },
+          { language: "rust", code: ANCHOR_COMPUTED_VIEW },
+        ],
+      },
+      {
+        type: "codeCompare",
+        key: "computedViewsClientCode",
+        samples: [
+          { language: "typescript", code: STARKNET_JS_VIEW_CALL },
+          { language: "typescript", code: KIT_SIMULATE_VIEW },
+        ],
+      },
     ],
   },
   {
@@ -493,6 +690,15 @@ export const COMPLETE_GUIDE_SECTIONS: readonly GuideSection[] = [
           { language: "rust", code: LITESVM_TEST },
         ],
       },
+      { type: "prose", key: "events" },
+      {
+        type: "codeCompare",
+        key: "eventsCode",
+        samples: [
+          { language: "cairo", code: SNFORGE_EVENTS },
+          { language: "rust", code: LITESVM_EVENTS },
+        ],
+      },
     ],
   },
   {
@@ -511,7 +717,17 @@ export const COMPLETE_GUIDE_SECTIONS: readonly GuideSection[] = [
           `${MIGRATE}/eip712`,
         ],
       },
+      { type: "prose", key: "tokenAccounts" },
       { type: "callout", key: "decimals", tone: "warning" },
+      { type: "prose", key: "math" },
+      {
+        type: "codeCompare",
+        key: "mathCode",
+        samples: [
+          { language: "cairo", code: CAIRO_REWARD_MATH },
+          { language: "rust", code: RUST_REWARD_MATH },
+        ],
+      },
     ],
   },
   {

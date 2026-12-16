@@ -17880,8 +17880,8 @@
             ],
             [
               "Outside execution (SNIP-9)",
-              "Partial signing",
-              "The user signs, and a relayer adds the fee payer signature and submits."
+              "<a href=\"/developers/docs/core/transactions/partial-signing\">Partial signing</a>",
+              "The user signs, and a relayer adds the fee payer signature and submits before the blockhash expires."
             ],
             [
               "Session keys",
@@ -17901,7 +17901,7 @@
             [
               "Account deployment",
               "None",
-              "A keypair is usable as soon as it holds SOL."
+              "A new keypair can sign right away. It needs SOL only to pay its own fees or rent."
             ],
             [
               "Typed data signing (SNIP-12)",
@@ -17914,7 +17914,29 @@
           "title": "Keys and addresses do not carry over",
           "body": "Starknet addresses derive from a class hash, and Solana wallets are Ed25519 keypairs. Your users need new wallets, so plan how they claim balances. See <a href=\"#move-token-and-users\">move your token and users</a>."
         },
-        "sponsored": "<h3>Batch calls and sponsor the fee</h3><p>This example does what a multicall through a paymaster does on Starknet: <code>feePayer</code> pays, and one transaction carries two instructions. It is trimmed from the <a href=\"/developers/docs/core/fees/fee-sponsorship\">fee sponsorship</a> example, which shows the imports and setup.</p>"
+        "sponsored": "<h3>Batch calls and sponsor the fee</h3><p>This example does what a multicall through a paymaster does on Starknet: <code>feePayer</code> pays, and one transaction carries two instructions. It is trimmed from the <a href=\"/developers/docs/core/fees/fee-sponsorship\">fee sponsorship</a> example, which shows the imports and setup.</p>",
+        "sponsoredRent": "<h3>Sponsor rent as well as fees</h3><p>A Starknet paymaster covers the whole transaction. A Solana fee payer covers the transaction fee only. Rent for an account that an instruction creates comes from the account named in <code>payer = …</code>. If that account is the user, a user with no SOL cannot call the instruction. In the program, give the instruction a separate payer account, so a sponsor can sign for it:</p>",
+        "relayedIntro": "<h3>Relayed and pre-signed actions</h3><p>On Starknet a relayer acts for a user through outside execution, or submits a SNIP-12 message that a contract checks. On Solana, choose by what the user signs: an exact transaction, or an intent that your program checks.</p>",
+        "relayed": {
+          "headers": ["On Starknet", "On Solana", "What the user signs"],
+          "rows": [
+            [
+              "Outside execution, with the user online",
+              "<a href=\"/developers/docs/core/transactions/partial-signing\">Partial signing</a>",
+              "The exact transaction. The signature expires with the blockhash, after about 30 seconds."
+            ],
+            [
+              "A transaction signed now and submitted later",
+              "<a href=\"/developers/docs/core/transactions/durable-nonces\">Durable nonces</a>",
+              "The exact transaction. It stays valid until the nonce account advances."
+            ],
+            [
+              "A SNIP-12 message that a contract checks, such as a permit or an order",
+              "<a href=\"/developers/migrate-to-solana/starknet/cryptography#verify-in-program\">The Ed25519 precompile</a>",
+              "An intent, not a transaction. The relayer builds the transaction, and your program checks the message, an expiry, and a nonce or record that blocks replay."
+            ]
+          ]
+        }
       },
       "transactions": {
         "title": "Transactions, fees, and limits",
@@ -17976,7 +17998,7 @@
             {
               "label": "Instruction stack depth",
               "value": "5",
-              "note": "The top-level instruction plus four nested calls to other programs."
+              "note": "The top-level instruction plus four nested calls to other programs. The limit is 9 with <a href=\"/developers/docs/core/cpi\">SIMD-0268</a>."
             }
           ]
         },
@@ -17992,7 +18014,17 @@
             {
               "from": "<code>Map&lt;K, V&gt;</code>",
               "to": "Program Derived Addresses",
-              "body": "Derive one account address per key from seeds, and store the value in that account."
+              "body": "Derive one account address per key from seeds, and store the value in that account. A missing key reads as zero, but a PDA must exist before you write to it. Create it with <code>init</code>, or with <code>init_if_needed</code> and a check that the account is new before you write initial state. See <a href=\"/developers/docs/core/pda/pda-accounts\">PDA accounts</a>."
+            },
+            {
+              "from": "Storage <code>Vec</code>",
+              "to": "A bounded list, pages, or one account per item",
+              "body": "An account cannot grow without limit. Keep a list with a fixed maximum length in one account, split it across page accounts, grow the account with Anchor's <code>realloc</code>, or give each item its own PDA. Clients list per-item accounts with <a href=\"/developers/docs/rpc/http/getprogramaccounts\"><code>getProgramAccounts</code></a>, which returns them in no particular order, so store an index in each account if order matters."
+            },
+            {
+              "from": "<code>StorePacking</code>",
+              "to": "Field types sized to each value",
+              "body": "Anchor's default Borsh serialization writes account fields back to back with no padding, so there are no slots to pack. Zero-copy accounts use a C layout that can add alignment padding. Account size sets the rent deposit, so pick the smallest type that fits each value."
             },
             {
               "from": "<code>get_caller_address()</code>",
@@ -18012,22 +18044,22 @@
             {
               "from": "Dispatchers",
               "to": "Cross-Program Invocations",
-              "body": "Call another program with the accounts it needs. The transaction must list them all."
+              "body": "Call another program with the accounts it needs. The transaction must list them all. A program can sign for its PDAs, which is how it moves tokens it holds."
             },
             {
               "from": "<code>replace_class</code>",
               "to": "Upgrade authority",
-              "body": "Deploy new code to the same program ID, or remove the authority to make the program immutable."
+              "body": "Deploy new code to the same program ID, or remove the authority to make the program immutable. One authority upgrades the code for every account the program owns."
             },
             {
               "from": "<code>self.emit(...)</code>",
               "to": "Anchor <code>emit!</code>",
-              "body": "<a href=\"/developers/docs/programs/anchor-events\">Events</a> are written to transaction logs. There is no onchain query by key, so index the logs or read account state."
+              "body": "<a href=\"/developers/docs/programs/anchor-events\">Events</a> are written to transaction logs and have no indexed <code>#[key]</code> fields. There is no onchain query by key, so index the logs or read account state."
             },
             {
               "from": "View functions",
               "to": "Client-side account reads",
-              "body": "Account data is public. Fetch and decode it over RPC without calling the program."
+              "body": "Account data is public. Fetch and decode it over RPC without calling the program. For a value computed from state and time, repeat the math in the client or simulate an instruction that returns it."
             },
             {
               "from": "Reentrancy guards",
@@ -18042,7 +18074,7 @@
             {
               "from": "<code>get_block_timestamp()</code>",
               "to": "The <code>Clock</code> sysvar",
-              "body": "Read the time with <code>Clock::get()?.unix_timestamp</code>, and the slot from the same struct."
+              "body": "Read the time with <code>Clock::get()?.unix_timestamp</code>, and the slot from the same struct. The timestamp is an <code>i64</code>, where Cairo's is a <code>u64</code>."
             },
             {
               "from": "<code>deploy_syscall</code>",
@@ -18066,13 +18098,25 @@
             }
           ]
         },
-        "pda": "<h3>Maps become PDAs</h3><p>A <a href=\"/developers/docs/core/pda\">Program Derived Address (PDA)</a> gives you the key-to-value lookup that <code>Map</code> provides. The seeds are the key, and the account at the derived address holds the value.</p>",
+        "pda": "<h3>Maps become PDAs</h3><p>A <a href=\"/developers/docs/core/pda\">Program Derived Address (PDA)</a> gives you the key-to-value lookup that <code>Map</code> provides. The seeds are the key, and the account at the derived address holds the value.</p><p>Seed choice also affects the client that calls the program. A TypeScript client generated with <a href=\"/developers/docs/programs/codama/clients\">Codama</a> derives a PDA's address for the caller when every seed comes from the instruction's accounts or arguments. If a seed reads a field stored in an account, the caller derives the address in its own code, because the generated client does not fetch account data.</p>",
         "pdaCode": {
           "labels": ["Cairo", "Rust with Anchor"]
         },
         "cpi": "<h3>Dispatchers become CPIs</h3><p>A <a href=\"/developers/docs/core/cpi\">Cross-Program Invocation (CPI)</a> is one program calling another. Here a token transfer goes through the Token Program in place of an ERC20 dispatcher.</p>",
         "cpiCode": {
           "labels": ["Cairo", "Rust with Anchor"]
+        },
+        "pdaSigner": "<h3>Contracts that hold tokens</h3><p>A Cairo contract holds tokens as an ERC20 balance at its own address. On Solana the program's tokens sit in a token account whose authority is a PDA. The Token Program owns every token account, and the authority decides who can move the balance. To send tokens out, the program signs for the PDA by passing its seeds to <code>CpiContext::new_with_signer</code>. See <a href=\"/developers/docs/core/cpi/cpi-with-pda\">CPIs with PDA signers</a>.</p>",
+        "pdaSignerCode": {
+          "labels": ["Cairo", "Rust with Anchor"]
+        },
+        "pdaSignerAccounts": "<p>Whoever builds the transaction chooses which accounts to pass, so the instruction's accounts struct checks each one. Here the vault must sit at its derived address and belong to the signer, and the token account must be the vault's own for that mint. Check the destination the same way, for example with <code>token::mint</code>. See Anchor's <a href=\"https://www.anchor-lang.com/docs/references/account-constraints\" rel=\"noopener noreferrer\" target=\"_blank\">account constraints</a>.</p>",
+        "computedViews": "<h3>Views that compute a value</h3><p>On Starknet, a client reads any view with <code>starknet_call</code>: the node runs the function against current state, with no transaction. Solana has no equivalent. Account data is public, so reading a stored value needs no program call, but a program runs only as an instruction inside a transaction. A value derived from state and the current time, such as a vested amount, is not kept up to date in any account, so you have two options:</p><ul><li><strong>Repeat the math in the client.</strong> Fetch the accounts and compute the value. It takes one account read, but the program and the client must keep the same formula.</li><li><strong>Simulate an instruction that returns the value.</strong> The logic stays in the program. The client wraps the instruction in a transaction and simulates it, which charges no fee, changes no state, and skips signature checks, so the client does not sign.</li></ul><p>The examples show the second option. In the program, an instruction does what the Cairo view does and returns the value. In the client, the simulation takes the place of <code>starknet_call</code>. Check the result for an error before you decode the return data:</p>",
+        "computedViewsCode": {
+          "labels": ["Cairo", "Rust with Anchor"]
+        },
+        "computedViewsClientCode": {
+          "labels": ["starknet.js", "TypeScript with Kit"]
         }
       },
       "tokens": {
@@ -18106,9 +18150,14 @@
             }
           ]
         },
+        "tokenAccounts": "<h3>Token accounts</h3><ul><li><strong>Contract balances move to PDA-controlled token accounts.</strong> Tokens a contract held go to a token account whose authority is one of your program's PDAs. See <a href=\"#patterns\">contracts that hold tokens</a>.</li><li><strong>Recipients need an account.</strong> An ERC20 balance exists for every address, but a token account must exist before it receives tokens. Create the recipient's associated token account in the same instruction with <code>init_if_needed</code>.</li><li><strong>Anyone can create an associated token account.</strong> If your program uses <code>init</code> for one, a third party can create it first and make the instruction fail. Use <code>init_if_needed</code>.</li></ul>",
         "decimals": {
           "title": "Rework your token math",
           "body": "Starknet tokens typically use <code>u256</code> amounts with 18 decimals. Solana token amounts are <code>u64</code>, and most mints use 6 or 9 decimals. Choose the decimals for your mint first, then rescale every constant and rounding rule."
+        },
+        "math": "<h3>Rescale fixed-point math</h3><p>Reward and interest accumulators are the most common math to port. This one moves from <code>u256</code> with an 18-decimal scale to <code>u64</code> amounts with <code>u128</code> intermediates and a 12-decimal scale. Check that the largest product, such as <code>rate × elapsed × scale</code> or <code>balance × reward_per_token</code>, fits in <code>u128</code> for your decimals. If it does not, use a 256-bit type.</p><p>A smaller scale also changes rounding. Small balances or short intervals can round to zero, which changes who earns what. Checked math stops overflow, not rounding drift, so in your tests, compare results with the Cairo version on the same inputs:</p>",
+        "mathCode": {
+          "labels": ["Cairo", "Rust"]
         }
       },
       "tooling": {
@@ -18135,12 +18184,12 @@
             [
               "starknet-devnet, Katana",
               "<a href=\"/developers/docs/tools/surfpool\">Surfpool</a>, Solana Test Validator",
-              "A local network. Surfpool can fork mainnet state."
+              "A local network. Surfpool can fork mainnet state, and its <a href=\"/developers/docs/tools/surfpool/rpc/cheatcodes\"><code>surfnet_timeTravel</code></a> method replaces <code>devnet_increaseTime</code>. It takes timestamps in milliseconds."
             ],
             [
               "sncast",
               "Solana CLI",
-              "Deploying with <code>solana program deploy</code> and sending transactions."
+              "Deploying programs with <code>anchor program deploy</code> or <code>solana program deploy</code>, and sending transactions."
             ],
             [
               "starknet.js",
@@ -18155,7 +18204,7 @@
             [
               "Contract ABI",
               "<a href=\"/developers/docs/programs/idls\">IDL</a>, <a href=\"/developers/docs/programs/codama/clients\">Codama</a>",
-              "A JSON description of a program. Codama generates TypeScript and Rust clients from it."
+              "A JSON description of a program. Codama generates TypeScript and Rust clients from it. The clients do not decode events, so decode them with the event discriminators in the IDL, or use an indexer."
             ],
             [
               "Voyager, Starkscan",
@@ -18259,7 +18308,7 @@
             },
             {
               "title": "Sponsor the first transactions",
-              "body": "New users hold no SOL. Run <a href=\"/developers/docs/tools/kora\">Kora</a> or your own fee payer so they can claim and transact right away."
+              "body": "New users hold no SOL. Run <a href=\"/developers/docs/tools/kora\">Kora</a> or your own fee payer so they can claim and transact right away. Make the sponsor the rent payer too, for the token account and claim record that a claim creates. Jito's distributor charges the claim record's rent to the claimant, so a sponsored claim needs a program that accepts a separate payer. See <a href=\"#accounts\">sponsor rent as well as fees</a>."
             }
           ]
         }
@@ -18276,6 +18325,7 @@
             "Protect initialize instructions from running twice.",
             "Use checked math, and confirm every amount fits in <code>u64</code> with your new decimals.",
             "Replace Pedersen and Poseidon hashes that your design depends on. See <a href=\"/developers/migrate-to-solana/starknet/cryptography#hashes\">hashes</a>.",
+            "Where a program checks a signature with a precompile, confirm that every offset's instruction index points at the verification instruction itself. See <a href=\"/developers/migrate-to-solana/starknet/cryptography#verify-in-program\">verify a signature in a program</a>.",
             "Read the <a href=\"/developers/docs/tools/security\">program security</a> guidance and test account substitution and signer spoofing."
           ]
         }
@@ -18323,12 +18373,12 @@
           ],
           "caption": "How the runtime executes an instruction."
         },
-        "deploying": "<h3>Deploying</h3><p>On Starknet you declare a class and then deploy an instance. On Solana you deploy the program once and get a program ID. Test on a local validator or Devnet before you deploy to Mainnet.</p>",
+        "deploying": "<h3>Deploying</h3><p>On Starknet you declare a class and then deploy an instance. On Solana you deploy the program once and get a program ID. Test on a local validator or Devnet before you deploy to Mainnet.</p><p>Deploying needs a funded keypair, as sncast needs an account. Create one with <code>solana-keygen new</code>, and fund it on Devnet from the <a href=\"https://faucet.solana.com\" rel=\"noopener noreferrer\" target=\"_blank\">Solana Faucet</a>. See <a href=\"/developers/docs/programs/deploying\">deploying programs</a>.</p>",
         "deployCode": {
           "labels": ["Starknet", "Solana"]
         },
-        "upgrading": "<h3>Upgrading</h3><p>A Starknet contract upgrades itself by calling <code>replace_class</code>. A Solana program has an upgrade authority, an address allowed to deploy new code to the same program ID. Deploy again to upgrade. Account data is untouched, so plan how existing accounts migrate if a layout changes. To make a program immutable, remove the authority:</p>",
-        "factories": "<h3>Factories</h3><p>A Cairo factory calls <code>deploy_syscall</code> or the Universal Deployer to create a contract per pool, market, or user. On Solana that becomes an instruction that creates an account at a PDA. The address derives from seeds, so you can compute it before the account exists, as you can with a counterfactual address on Starknet.</p>"
+        "upgrading": "<h3>Upgrading</h3><p>A Starknet contract upgrades itself by calling <code>replace_class</code>. A Solana program has an upgrade authority, an address allowed to deploy new code to the same program ID. Deploy again to upgrade. Account data is untouched, so plan how existing accounts migrate if a layout changes.</p><p>An upgrade changes the code for every account the program owns. If your Starknet instances upgraded independently, choose who holds the authority.</p><p>To make a program immutable, remove the authority:</p>",
+        "factories": "<h3>Factories</h3><p>A Cairo factory calls <code>deploy_syscall</code> or the Universal Deployer to create a contract per pool, market, or user. On Solana that becomes an instruction that creates an account at a PDA. The address derives from seeds, so you can compute it before the account exists, as you can with a counterfactual address on Starknet.</p><p>A factory and the contract it deploys usually become one program. Keep contracts in separate programs when they need different upgrade authorities.</p><p>Avoid a shared registry or counter that every creation writes. Transactions that write the same account run one after another, so one writable account serializes every creation. Clients can list instances with <code>getProgramAccounts</code> or an indexer instead.</p>"
       },
       "network": {
         "title": "From a layer 2 to a layer 1",
@@ -18393,7 +18443,7 @@
         },
         "viewFunctions": {
           "title": "What happened to the view function?",
-          "body": "<code>votes</code> moves to the client. Derive the candidate's address from its name, fetch the account over RPC, and decode it with the client generated from the program's <a href=\"/developers/docs/programs/idls\">IDL</a>."
+          "body": "<code>votes</code> moves to the client. Derive the candidate's address from its name, fetch the account over RPC, and decode it with the client generated from the program's <a href=\"/developers/docs/programs/idls\">IDL</a>. A view that computes a value from state needs another approach. See <a href=\"#patterns\">views that compute a value</a>."
         }
       },
       "state": {
@@ -18436,11 +18486,11 @@
             {
               "label": "Deposit",
               "value": "Refundable",
-              "note": "Paid by whoever creates the account, often the user."
+              "note": "Paid by the account the instruction names as payer, often the user."
             }
           ]
         },
-        "design": "<h3>Designing accounts</h3><ul><li><strong>One account per user or position.</strong> Transactions that write different accounts run in parallel.</li><li><strong>No unbounded collections.</strong> A list that grows forever does not fit in one account. Give each item its own account.</li><li><strong>Decide who pays.</strong> The payer of an instruction funds the deposit for accounts it creates.</li><li><strong>Close what you no longer need.</strong> Closing an account returns its deposit.</li><li><strong>Use zero-copy for large layouts.</strong> Anchor's <a href=\"https://www.anchor-lang.com/docs/features/zero-copy\" rel=\"noopener noreferrer\" target=\"_blank\">zero-copy accounts</a> read large accounts without deserializing them.</li></ul>"
+        "design": "<h3>Designing accounts</h3><ul><li><strong>One account per user or position.</strong> Transactions that write different accounts run in parallel.</li><li><strong>No unbounded collections.</strong> A list that grows forever does not fit in one account. Give each item its own account.</li><li><strong>Decide who pays.</strong> The payer of an instruction funds the deposit for accounts it creates. The fee payer does not, so a sponsored user needs the sponsor as payer. See <a href=\"#accounts\">sponsor rent as well as fees</a>.</li><li><strong>Close what you no longer need.</strong> Closing an account returns its deposit.</li><li><strong>Use zero-copy for large layouts.</strong> Anchor's <a href=\"https://www.anchor-lang.com/docs/features/zero-copy\" rel=\"noopener noreferrer\" target=\"_blank\">zero-copy accounts</a> read large accounts without deserializing them.</li></ul>"
       },
       "testing": {
         "title": "Testing",
@@ -18469,9 +18519,29 @@
               "Preload the account your program reads, such as a price feed."
             ],
             [
+              "Deploying an ERC20 mock",
+              "<a href=\"/developers/docs/tools/litesvm/additional-crates/testing-with-spl-tokens\">litesvm-token</a>",
+              "Creates mints, token accounts, and balances in one call each. Match its version to <code>litesvm</code>."
+            ],
+            [
               "<code>spy_events</code>",
               "Transaction logs",
               "The result of a transaction includes its logs."
+            ],
+            [
+              "<code>#[should_panic(expected: ...)]</code>",
+              "Assert the error code",
+              "Anchor's custom errors are 6000 plus the variant's index. Errors from a program you call carry that program's code, and creating an account that already exists fails in the System Program."
+            ],
+            [
+              "Repeating a call",
+              "LiteSVM <code>expire_blockhash</code>",
+              "LiteSVM rejects a transaction identical to one it already processed. Expire the blockhash between them."
+            ],
+            [
+              "Signing with <code>snforge_std::signature</code>",
+              "Ed25519 instructions",
+              "Enable LiteSVM's <code>precompiles</code> feature, or verification instructions fail with <code>InvalidProgramForExecution</code>."
             ],
             [
               "Fork testing",
@@ -18492,6 +18562,10 @@
         },
         "example": "<p>These two tests check the same behavior on the voting contract and its port. The owner adds a candidate, someone else votes, and the count is 1.</p>",
         "testCode": {
+          "labels": ["Starknet Foundry", "Rust with LiteSVM"]
+        },
+        "events": "<p>LiteSVM returns a transaction's logs but does not decode events. Each Anchor <code>emit!</code> writes a <code>Program data:</code> log line, so a short helper can decode events and let a test assert on them as it does with <code>spy_events</code>. The helper matches events by discriminator only, so it assumes no other program in the transaction emits an event with the same name:</p>",
+        "eventsCode": {
           "labels": ["Starknet Foundry", "Rust with LiteSVM"]
         }
       }
@@ -18912,7 +18986,14 @@
         },
         "checks": {
           "title": "Check what was signed",
-          "body": "A precompile proves that some key signed some message. Your program must check that the key and the message are the ones it expects, and that the message cannot be replayed: include a nonce or an expiry. Precompiles cannot be called through a CPI, so the instruction must be at the top level of the transaction."
+          "body": "A precompile proves that some key signed some bytes, and those bytes can come from any instruction in the transaction. Confirm that the instruction holds the number of signatures you expect, and that each offset's instruction index points at the verification instruction itself. Each precompile encodes this differently, so see the <a href=\"/developers/docs/core/programs/precompiles\">precompile reference</a> for the one you use. Then compare the public key and message at those offsets with the values you expect, and bind the message to your program and accounts. An expiry alone does not stop replay, because the same message can be submitted again until it expires. Record a nonce or other state that marks each message as used, and add an expiry if the authorization should lapse. Precompiles cannot be called through a CPI, so the instruction must be at the top level of the transaction."
+        },
+        "program": "<h3>The program</h3><p>This function replaces an <code>is_valid_signature</code> check. It reads the Ed25519 instruction placed before the current one and checks every field. <code>anchor-lang</code> does not re-export these helpers, so add the <code>solana-instructions-sysvar</code> and <code>solana-sdk-ids</code> crates:</p>",
+        "replay": "<p>An instruction that uses it lists the Instructions sysvar, checked by its address. It checks that the signer is the owner stored in the account the permit acts on, and the signed message names that account. It also creates one account per owner and nonce. <code>init</code> fails if that account exists, so each signed message runs once:</p>",
+        "client": "<h3>The client</h3><p>Kit has no helper for Ed25519 instructions, so the client lays out the bytes. The owner can sign raw bytes or an offchain message. With raw bytes, the program compares the message directly, as above. With an offchain message, the signed bytes include an envelope, so pass the full message to the verification instruction and parse it in the program:</p>",
+        "testing": {
+          "title": "Enable precompiles in LiteSVM",
+          "body": "LiteSVM loads the Ed25519, secp256k1, and secp256r1 programs only when its <code>precompiles</code> feature is on: <code>litesvm = { version = \"0.10\", features = [\"precompiles\"] }</code>. Without it, a transaction with a verification instruction fails with <code>InvalidProgramForExecution</code> and no program logs."
         }
       },
       "messages": {
@@ -18949,27 +19030,40 @@
       },
       "hashes": {
         "title": "Hashes",
-        "intro": "<p>Hashes on Solana are <a href=\"/developers/docs/core/programs/syscall-reference\">syscalls</a>. There is no Pedersen hash, and Poseidon uses a different field, so nothing hashed on Starknet reproduces on Solana.</p>",
+        "intro": "<p>Hashes on Solana are <a href=\"/developers/docs/core/programs/syscall-reference\">syscalls</a>. There is no Pedersen syscall, and Poseidon uses a different field, so Pedersen and Poseidon hashes from Starknet cannot be reproduced with Solana's native hashes. SHA-256 and Keccak-256 give the same result for the same input bytes.</p>",
         "map": {
-          "headers": ["Hash", "Starknet", "Solana"],
+          "headers": ["Hash", "Starknet", "Solana", "Rust crate"],
           "rows": [
             [
               "Pedersen",
               "Contract addresses and storage paths",
-              "Not available"
+              "No syscall",
+              "None in the Solana SDK"
             ],
             [
               "Poseidon",
               "Over the Stark field",
-              "<code>sol_poseidon</code>, over BN254"
+              "<code>sol_poseidon</code>, over BN254",
+              "<code>solana-poseidon</code>"
             ],
             [
               "Keccak-256",
               "A syscall, and <code>sn_keccak</code> for selectors",
-              "<code>sol_keccak256</code>"
+              "<code>sol_keccak256</code>",
+              "<code>solana-keccak-hasher</code>"
             ],
-            ["SHA-256", "A syscall", "<code>sol_sha256</code>"],
-            ["Blake", "Blake2s", "Blake3, with <code>sol_blake3</code>"]
+            [
+              "SHA-256",
+              "A syscall",
+              "<code>sol_sha256</code>",
+              "<code>solana-sha256-hasher</code>"
+            ],
+            [
+              "Blake",
+              "Blake2s",
+              "Blake3, with <code>sol_blake3</code>",
+              "<code>solana-blake3-hasher</code>"
+            ]
           ]
         },
         "recompute": {
@@ -19012,7 +19106,8 @@
         "checks": {
           "items": [
             "List every place a contract checks a signature, and move each one to a precompile instruction.",
-            "Add a nonce or an expiry to every signed message a program accepts.",
+            "Block replay of every signed message a program accepts with a nonce or other state the program marks as used. Add an expiry where an authorization should lapse.",
+            "In every verification instruction, confirm that each offset's instruction index points at that instruction.",
             "Replace SNIP-12 signing in your app with offchain message signing.",
             "Replace Pedersen and Stark-field Poseidon, and regenerate stored roots and commitments.",
             "Decide whether users need key rotation or passkeys, and choose a wallet program if they do.",
